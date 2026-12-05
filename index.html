@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Object Detector</title>
+<style>
+  :root { --bg: #fff; --fg: #111; --muted: #777; --line: #e3e3e3; --accent: #2563eb; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #111; --fg: #eee; --muted: #999; --line: #2c2c2c; --accent: #60a5fa; }
+  }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.5 system-ui, sans-serif; }
+  main { max-width: 640px; margin: 0 auto; padding: 2rem 1rem; }
+  h1 { font-size: 1.2rem; font-weight: 600; margin: 0 0 1.25rem; }
+  .drop { display: block; padding: 1.75rem 1rem; text-align: center; color: var(--muted);
+          border: 1px dashed var(--line); border-radius: 8px; cursor: pointer; }
+  .drop:hover, .drop.over { border-color: var(--accent); color: var(--accent); }
+  .drop input { display: none; }
+  .row { display: flex; align-items: center; gap: .75rem; margin: 1rem 0; color: var(--muted); font-size: .9rem; }
+  .row input { flex: 1; accent-color: var(--accent); }
+  canvas { width: 100%; height: auto; border-radius: 8px; }
+  canvas[hidden] { display: none; }
+  #meta { margin: .5rem 0; color: var(--muted); font-size: .85rem; }
+  ul { display: flex; flex-wrap: wrap; gap: .4rem; margin: 0; padding: 0; list-style: none; }
+  li { padding: .1rem .7rem; border: 1px solid var(--line); border-radius: 999px; font-size: .85rem; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Object Detector</h1>
+  <label class="drop" id="drop">Choose or drop an image<input id="file" type="file" accept="image/*"></label>
+  <div class="row">
+    <span>Confidence</span>
+    <input id="conf" type="range" min="0.1" max="0.9" step="0.05" value="0.25">
+    <span id="confv">0.25</span>
+  </div>
+  <canvas id="cv" hidden></canvas>
+  <p id="meta"></p>
+  <ul id="list"></ul>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+let file = null;
+
+function pick(f) { if (f) { file = f; run(); } }
+
+async function run() {
+  $("meta").textContent = "Detecting…";
+  try {
+    const fd = new FormData();
+    fd.append("file", file);
+    const res = await fetch(`/detect?conf=${$("conf").value}`, { method: "POST", body: fd });
+    if (!res.ok) throw new Error(res.status);
+    const data = await res.json();
+    const n = data.detections.length;
+    await draw(data.detections);
+    $("meta").textContent = `${n} object${n === 1 ? "" : "s"} · ${data.inference_ms} ms`;
+    $("list").innerHTML = data.detections
+      .map(d => `<li>${d.label} ${Math.round(d.confidence * 100)}%</li>`).join("");
+  } catch (e) {
+    $("meta").textContent = "Something went wrong. Try another image.";
+  }
+}
+
+async function draw(dets) {
+  const img = new Image();
+  img.src = URL.createObjectURL(file);
+  await img.decode();
+  const cv = $("cv"), ctx = cv.getContext("2d");
+  cv.width = img.naturalWidth;
+  cv.height = img.naturalHeight;
+  cv.hidden = false;
+  ctx.drawImage(img, 0, 0);
+
+  const k = Math.max(1, cv.width / 500);          // scale strokes/text with image size
+  const h = 18 * k;
+  ctx.lineWidth = 2 * k;
+  ctx.strokeStyle = "#2563eb";
+  ctx.font = `${13 * k}px system-ui, sans-serif`;
+  for (const d of dets) {
+    const [x1, y1, x2, y2] = d.box;
+    const t = `${d.label} ${Math.round(d.confidence * 100)}%`;
+    const top = Math.max(y1 - h, 0);
+    ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+    ctx.fillStyle = "#2563eb";
+    ctx.fillRect(x1, top, ctx.measureText(t).width + 8 * k, h);
+    ctx.fillStyle = "#fff";
+    ctx.fillText(t, x1 + 4 * k, top + h - 5 * k);
+  }
+}
+
+$("file").onchange = e => pick(e.target.files[0]);
+$("conf").oninput = e => { $("confv").textContent = e.target.value; };
+$("conf").onchange = () => file && run();
+
+const drop = $("drop");
+drop.ondragover = e => { e.preventDefault(); drop.classList.add("over"); };
+drop.ondragleave = () => drop.classList.remove("over");
+drop.ondrop = e => { e.preventDefault(); drop.classList.remove("over"); pick(e.dataTransfer.files[0]); };
+</script>
+</body>
+</html>
